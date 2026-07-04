@@ -1,0 +1,114 @@
+# =============================================================================
+# docker-compose.yml  —  the full stack
+# -----------------------------------------------------------------------------
+# Services:
+#   db      PostgreSQL (data persisted in a named volume)
+#   redis   Redis (cache + Celery broker + pub/sub)
+#   api     FastAPI app (runs migrations on start, then uvicorn)
+#   worker  Celery worker (executes background tasks)
+#   beat    Celery beat (schedules the nightly maintenance task)
+#   flower  Celery monitoring dashboard (http://localhost:5555)
+#
+# `api`, `worker`, `beat`, `flower` all use the SAME image, differing only by
+# command — that's the point of a single, well-factored application.
+#
+# Copy `.env.example` to `.env` first: `cp .env.example .env`
+# =============================================================================
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-taskman}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taskman}
+      POSTGRES_DB: ${POSTGRES_DB:-taskman}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      # Compose waits for this before starting dependents (condition below).
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-taskman} -d ${POSTGRES_DB:-taskman}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "false"
+    env_file: .env
+    environment:
+      # Container networking: reach db/redis by their service names.
+      POSTGRES_HOST: db
+      REDIS_HOST: redis
+      RUN_MIGRATIONS: "true"  # only the api service applies migrations
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "false"
+    command: celery -A app.worker.celery_app.celery_app worker --loglevel=info
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      REDIS_HOST: redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  beat:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "false"
+    command: celery -A app.worker.celery_app.celery_app beat --loglevel=info
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      REDIS_HOST: redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  flower:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "false"
+    command: celery -A app.worker.celery_app.celery_app flower --port=5555
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      REDIS_HOST: redis
+    ports:
+      - "5555:5555"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:

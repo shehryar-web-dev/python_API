@@ -1,0 +1,157 @@
+# =============================================================================
+# pyproject.toml  —  single source of truth for dependencies + tooling config
+# -----------------------------------------------------------------------------
+# We use the modern PEP 621 `[project]` table (no Poetry/PDM lock-in). This keeps
+# the project portable: `pip install -e .[dev]` works everywhere.
+#
+# Everything below (ruff, black, isort, mypy, pytest, coverage) is configured
+# here so there is ONE place to look for tooling behaviour.
+# =============================================================================
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "taskman"
+version = "0.1.0"
+description = "A full-fledged FastAPI backend, built as a learning vehicle for backend concepts."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Learning Project" }]
+
+# ---------------------------------------------------------------------------
+# Runtime dependencies, grouped by concern (the rationale for each lives in the
+# plan / docs). Versions are pinned to compatible-release ranges so the build is
+# reproducible without freezing us to a single patch.
+# ---------------------------------------------------------------------------
+dependencies = [
+    # --- Web / API -------------------------------------------------------
+    "fastapi>=0.115,<0.117",          # async web framework + auto OpenAPI
+    "uvicorn[standard]>=0.30,<0.35",  # ASGI server (uvloop + httptools)
+    "gunicorn>=22,<24",               # process manager for multi-worker prod
+    "pydantic>=2.7,<3",               # validation + serialization engine
+    "pydantic-settings>=2.3,<3",      # 12-factor config from env / .env
+    "python-multipart>=0.0.9",        # form parsing (OAuth2 password flow)
+    "email-validator>=2.1",           # backs Pydantic EmailStr
+
+    # --- Database / ORM / migrations ------------------------------------
+    "sqlalchemy[asyncio]>=2.0.30,<2.1",  # async ORM with typed Mapped[] models
+    "asyncpg>=0.29,<0.31",               # fast async PostgreSQL driver
+    "alembic>=1.13,<2",                  # schema migrations
+    "greenlet>=3.0",                     # required by SQLAlchemy's async bridge
+
+    # --- Auth / security -------------------------------------------------
+    "pyjwt[crypto]>=2.8,<3",          # JWT encode/decode
+    "pwdlib[argon2]>=0.2.0",          # modern Argon2id password hashing
+    "slowapi>=0.1.9",                 # rate limiting (Redis-backed via `limits`)
+
+    # --- Cache / queue / realtime ---------------------------------------
+    "redis[hiredis]>=5.0,<6",         # cache, pub/sub, rate-limit + session store
+    "celery[redis]>=5.4,<6",          # background task queue with Redis broker
+    "flower>=2.0",                    # Celery monitoring dashboard
+
+    # --- Logging / observability ----------------------------------------
+    "structlog>=24.1",                # structured JSON logging with bound context
+]
+
+# ---------------------------------------------------------------------------
+# Optional / dev-only dependencies: `pip install -e .[dev]`
+# ---------------------------------------------------------------------------
+[project.optional-dependencies]
+dev = [
+    # --- Testing ---------------------------------------------------------
+    "pytest>=8.2",
+    "pytest-asyncio>=0.23",           # async tests + fixtures
+    "httpx>=0.27",                    # async ASGI test client
+    "asgi-lifespan>=2.1",             # run startup/shutdown inside tests
+    "pytest-cov>=5.0",                # coverage reporting
+    "factory-boy>=3.3",               # test data factories
+    "faker>=25.0",                    # fake data for factories
+    "testcontainers[postgres]>=4.5",  # ephemeral real Postgres for integration
+    "fakeredis>=2.23",                # in-memory Redis for tests
+
+    # --- Tooling / quality ----------------------------------------------
+    "ruff>=0.5",
+    "black>=24.4",
+    "isort>=5.13",
+    "mypy>=1.10",
+    "pre-commit>=3.7",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+# =============================================================================
+# Tooling configuration
+# =============================================================================
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.isort]
+profile = "black"               # make isort agree with black
+line_length = 100
+known_first_party = ["app"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# A pragmatic, teaching-friendly rule set. Each code group is a whole category:
+#   E/W pycodestyle, F pyflakes, I isort, B bugbear, UP pyupgrade,
+#   C4 comprehensions, SIM simplify, ASYNC async-correctness.
+select = ["E", "W", "F", "I", "B", "UP", "C4", "SIM", "ASYNC"]
+ignore = [
+    "E501",  # line length handled by black
+    "B008",  # FastAPI intentionally calls Depends() in argument defaults
+    # The following pyupgrade rules push 3.12-only syntax (StrEnum, PEP 695
+    # generics). We intentionally keep the widely-taught `class Foo(str, Enum)`
+    # and `Generic[T]` / `TypeVar` forms — they are clearer for learners and
+    # portable to older interpreters.
+    "UP042",  # class inherits from both str and Enum (vs enum.StrEnum)
+    "UP046",  # Generic[T] base class (vs PEP 695 `class C[T]`)
+    "UP047",  # generic function (vs PEP 695 `def f[T]`)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B008", "S101"]  # asserts and Depends-in-defaults are fine in tests
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+disallow_untyped_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+# Celery + slowapi ship partial/no stubs; silence import noise rather than
+# littering the code with `# type: ignore`. (Test-only libs like factory-boy and
+# testcontainers aren't type-checked because mypy targets `app/` only.)
+[[tool.mypy.overrides]]
+module = ["celery.*", "slowapi.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+# `asyncio_mode = auto` lets us write `async def test_...` without decorators.
+asyncio_mode = "auto"
+testpaths = ["tests"]
+# Ensure the project root is importable so `tests.*` and `app.*` both resolve.
+pythonpath = ["."]
+addopts = "-ra --strict-markers --cov=app --cov-report=term-missing"
+markers = [
+    "integration: tests that require a real Postgres/Redis (via testcontainers)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["app"]
+omit = ["app/main.py", "*/migrations/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

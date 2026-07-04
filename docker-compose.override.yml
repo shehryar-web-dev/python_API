@@ -1,0 +1,41 @@
+# =============================================================================
+# docker-compose.override.yml  —  DEV conveniences (auto-merged by compose)
+# -----------------------------------------------------------------------------
+# `docker compose up` merges this on top of docker-compose.yml automatically.
+# It turns the stack into a developer-friendly setup:
+#   * builds the image WITH dev/test tooling (INSTALL_DEV=true)
+#   * bind-mounts the source so edits are live
+#   * runs uvicorn with --reload for hot reloading
+#
+# For a production-like run instead, use only the base file:
+#   docker compose -f docker-compose.yml up
+# =============================================================================
+
+services:
+  api:
+    build:
+      args:
+        INSTALL_DEV: "true"
+    # Live code reload on save (source is bind-mounted below).
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - .:/app
+
+  worker:
+    build:
+      args:
+        INSTALL_DEV: "true"
+    volumes:
+      - .:/app
+
+  beat:
+    build:
+      args:
+        INSTALL_DEV: "true"
+    volumes:
+      - .:/app
+
+  flower:
+    build:
+      args:
+        INSTALL_DEV: "true"
